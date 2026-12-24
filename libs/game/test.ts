@@ -65,6 +65,11 @@ function checkDialogWrapping() {
     const dialog = new game.Dialog(Math.idiv(screen.width, 3) + 5, screen.height);
     const textWidth = dialog.image.width - ((dialog.innerLeft + Math.min(dialog.unit, 12)) << 1) - 2;
     const maxRowLength = Math.idiv(textWidth, dialog.font.charWidth);
+    const textHeight = dialog.image.height - ((dialog.innerTop + Math.min(dialog.unit, 12)) << 1) - 1;
+    const rowHeight = dialog.font.charHeight + 1;
+    const rowCount = Math.idiv(textHeight, rowHeight);
+    const cursorRows = Math.ceil(dialog.cursor.height / rowHeight);
+    const cursorRowLength = Math.floor(maxRowLength - dialog.cursor.width / dialog.font.charWidth);
     let seed = 7;
     for (let n = 0; n < 200; n++) {
         let text = "";
@@ -76,9 +81,10 @@ function checkDialogWrapping() {
 
         let lines = "";
         for (const page of dialog.chunkText(text)) {
-            for (const line of page) {
-                if (line.length > maxRowLength) return false;
-                lines += line;
+            for (let row = 0; row < page.length; row++) {
+                const limit = row < rowCount - cursorRows ? maxRowLength : cursorRowLength;
+                if (page[row].length > limit) return false;
+                lines += page[row];
             }
         }
 
@@ -96,3 +102,36 @@ function checkDialogWrapping() {
 }
 
 control.assert(checkDialogWrapping(), 0x202);
+
+function checkZeroWidthCursorRow() {
+    const width = Math.idiv(screen.width, 3) + 5;
+    const original = new game.Dialog(width, screen.height);
+    const textWidth = original.image.width - ((original.innerLeft + Math.min(original.unit, 12)) << 1) - 2;
+    const textHeight = original.image.height - ((original.innerTop + Math.min(original.unit, 12)) << 1) - 1;
+    const rowHeight = original.font.charHeight + 1;
+    const rowCount = Math.idiv(textHeight, rowHeight);
+    const rowLength = Math.idiv(textWidth, original.font.charWidth);
+    if (rowCount < 2 || rowLength < 1) return false;
+    const cursor = image.create(rowLength * original.font.charWidth, rowHeight);
+    const dialog = new game.Dialog(width, screen.height, null, original.font, cursor);
+    let text = "";
+    let expected = "";
+    for (let row = 0; row < rowCount - 1; row++) {
+        text += "a\n";
+        expected += "a";
+    }
+    text += "bcdefghi";
+    expected += "bcdefghi";
+    const pages = dialog.chunkText(text);
+    if (pages.length < 2 || pages[0].length != rowCount || pages[0][rowCount - 1] != "") return false;
+    let actual = "";
+    for (const page of pages) {
+        for (let row = 0; row < page.length; row++) {
+            if (page[row].length > (row == rowCount - 1 ? 0 : rowLength)) return false;
+            actual += page[row];
+        }
+    }
+    return actual == expected;
+}
+
+control.assert(checkZeroWidthCursorRow(), 0x203);

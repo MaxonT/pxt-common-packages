@@ -915,13 +915,31 @@ namespace game {
         let lastBreak = 0;
         let line = 0;
         let lineLength = lineLengths[line];
+        let hasUsableLine = false;
+        for (const length of lineLengths) {
+            if (length > 0) hasUsableLine = true;
+        }
 
         function nextLine() {
             line++;
+            if (line >= lineLengths.length) {
+                line = 0;
+                result.push(currentPage);
+                currentPage = [];
+            }
             lineLength = lineLengths[line];
         }
 
+        function skipUnavailableLines() {
+            // Keep empty cursor rows in the page so subsequent rows stay aligned.
+            while (hasUsableLine && lineLength <= 0) {
+                currentPage.push("");
+                nextLine();
+            }
+        }
+
         for (let index = 0; index < text.length; index++) {
+            skipUnavailableLines();
             if (text.charAt(index) === "\n") {
                 currentPage.push(formatLine(text.substr(lastBreak, index - lastBreak)));
                 index++;
@@ -939,6 +957,7 @@ namespace game {
                 lastBreakLocation = index;
             }
 
+            if (index < text.length) skipUnavailableLines();
             // Use >= because after breaking at a space the leftover text can already be longer
             // than the next line (the lines next to the cursor are shorter).
             while (lineLength > 0 && index - lastBreak >= lineLength) {
@@ -951,20 +970,7 @@ namespace game {
                     lastBreak += lineLength;
                 }
                 nextLine();
-
-                if (line >= lineLengths.length) {
-                    line = 0;
-                    lineLength = lineLengths[line];
-                    result.push(currentPage);
-                    currentPage = [];
-                }
-            }
-
-            if (line >= lineLengths.length) {
-                line = 0;
-                lineLength = lineLengths[line];
-                result.push(currentPage);
-                currentPage = [];
+                skipUnavailableLines();
             }
         }
 
