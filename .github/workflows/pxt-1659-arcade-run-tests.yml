@@ -1,0 +1,72 @@
+name: PXT 1659 Arcade simulator assertion diagnostic
+on:
+  push:
+    branches:
+      - 'tmp/ci-arcade-1659-run-tests'
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 20.x
+      - name: Get text-complete Arcade checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/sparse_clone.py microsoft/pxt-arcade experiments/arcade
+          git -C experiments/arcade rev-parse HEAD
+      - name: Fetch target assets required for build
+        run: |
+          python3 tools/sparse_clone.py fetch-path --dir experiments/arcade --reason 'buildtarget reads the image paths referenced by pxtarget.json; missing github-mark.png stopped run 51694470397' docs/static/providers/github-mark.png docs/static/providers/clever-logo.png docs/static/logo.png docs/static/icons/favicon.ico docs/static/Micorsoft_logo_rgb_W-white_D-square.png docs/static/Micorsoft_logo_rgb_W-white_D.png docs/static/hero-gallery/skillmap.png docs/static/badges/badge-forest.png docs/static/badges/badge-forest-locked.png docs/static/badges/badge-zoo.png docs/static/badges/badge-zoo-locked.png docs/static/badges/badge-rockstar.png docs/static/badges/badge-rockstar-locked.png docs/static/badges/badge-jungle.png docs/static/badges/badge-jungle-locked.png docs/static/badges/badge-space.png docs/static/badges/badge-space-locked.png docs/static/badges/badge-shark.png docs/static/badges/badge-shark-locked.png
+      - name: Install Arcade dependencies
+        working-directory: experiments/arcade
+        run: npm install
+      - name: Overlay reviewed game files
+        run: |
+          cp libs/game/test.ts experiments/arcade/node_modules/pxt-common-packages/libs/game/test.ts
+          cp libs/game/textDialogs.ts experiments/arcade/node_modules/pxt-common-packages/libs/game/textDialogs.ts
+          sha256sum libs/game/test.ts experiments/arcade/node_modules/pxt-common-packages/libs/game/test.ts
+          sha256sum libs/game/textDialogs.ts experiments/arcade/node_modules/pxt-common-packages/libs/game/textDialogs.ts
+      - name: Build Arcade target
+        working-directory: experiments/arcade
+        run: node node_modules/pxt-core/built/pxt.js buildtarget --skipCore
+      - name: Prove game test file is collected
+        working-directory: experiments/arcade
+        run: |
+          cp node_modules/pxt-common-packages/libs/game/test.ts /tmp/pxt-1659-test.ts
+          printf '\nPXT_COLLECTION_SENTINEL_UNDEFINED();\n' >> node_modules/pxt-common-packages/libs/game/test.ts
+          cd libs/game
+          node ../../node_modules/pxt-core/built/pxt.js test > /tmp/pxt-1659-sentinel.log 2>&1 || true
+          cat /tmp/pxt-1659-sentinel.log
+          grep -q PXT_COLLECTION_SENTINEL_UNDEFINED /tmp/pxt-1659-sentinel.log
+          cp /tmp/pxt-1659-test.ts ../../node_modules/pxt-common-packages/libs/game/test.ts
+      - name: Compile reviewed game tests
+        working-directory: experiments/arcade/libs/game
+        run: node ../../node_modules/pxt-core/built/pxt.js test
+      - name: Run regression assertions in PXT simulator
+        working-directory: experiments/arcade
+        shell: bash
+        run: |
+          set -euo pipefail
+          game=node_modules/pxt-common-packages/libs/game
+          cp "$game/textDialogs.ts" /tmp/pxt-fixed-dialog.ts
+          cp ../../work/feedback-preserved/pxt-1659-head.ts /tmp/pxt-pr-head-dialog.ts
+          sha256sum /tmp/pxt-pr-head-dialog.ts /tmp/pxt-fixed-dialog.ts
+          python3 -c 'import json; p="node_modules/pxt-common-packages/libs/game/pxt.json"; d=json.load(open(p)); d["files"].append("test.ts"); d.pop("testFiles",None); open(p,"w").write(json.dumps(d,indent=4)+"\n")'
+          printf '\nconsole.log("PXT_REGRESSION_ASSERTIONS_COMPLETED");\n' >> "$game/test.ts"
+          cd libs/game
+          for version in pr-head fixed; do
+            cp "/tmp/pxt-$version-dialog.ts" ../../node_modules/pxt-common-packages/libs/game/textDialogs.ts
+            set +e
+            timeout 180 node ../../node_modules/pxt-core/built/pxt.js run > "/tmp/pxt-$version-run.log" 2>&1
+            rc=$?
+            set -e
+            printf "\nPXT run %s exit %s\n" "$version" "$rc"
+            cat "/tmp/pxt-$version-run.log"
+          done
+          echo 'Diagnostic only: inspect both logs; timeout, compilation and simulator errors are not passing tests.'
